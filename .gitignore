@@ -1,0 +1,24 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+
+# Build outputs & environment secrets
+dist/
+.env
+.env.*
+!.env.example
+
+# Local assignment clipping
+obsidian.md
+
+# Scratch / repomix
+repomix-output.*
+.DS_Store
+Thumbs.db
