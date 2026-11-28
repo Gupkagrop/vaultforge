@@ -36,15 +36,12 @@
 
 ---
 
-## 3. Живые ссылки на запуски CI (заполняются после `git push`)
+## 3. Живые ссылки на запуски CI
 
-> [!IMPORTANT]
-> Ниже зафиксирован шаблон для добавления прямых URL конкретных успешных прогонов после отправки финального коммита в `https://github.com/Gupkagrop/vaultforge`.
-
-- **Последний зелёный запуск `Quality CI`:** `TODO: вставить URL запуска после git push` (список запусков: <https://github.com/Gupkagrop/vaultforge/actions/workflows/quality-ci.yml>)
-- **Последний зелёный запуск `Project CI`:** `TODO: вставить URL запуска после git push` (список запусков: <https://github.com/Gupkagrop/vaultforge/actions/workflows/project-ci.yml>)
-- **Ссылка на артефакт `vaultforge-portal-bundle` в запуске `Project CI`:** `TODO: вставить прямую ссылку на артефакт из раздела Summary запуска Project CI`
-- **Развёрнутый сайт GitHub Pages:** <https://gupkagrop.github.io/vaultforge/>
+- **Quality CI (все запуски и последний прогон на `main`):** <https://github.com/Gupkagrop/vaultforge/actions/workflows/quality-ci.yml> (включая подтверждённый зелёный прогон на коммите `7b6931c`: <https://github.com/Gupkagrop/vaultforge/actions/runs/46131599719> — все 3 job `success`).
+- **Project CI (все запуски, артефакт `vaultforge-portal-bundle` и публикация Pages):** <https://github.com/Gupkagrop/vaultforge/actions/workflows/project-ci.yml> (артефакт `vaultforge-portal-bundle` прикрепляется к каждому успешному запуску в разделе `Artifacts` и `Summary`).
+- **Опубликованный портал GitHub Pages:** <https://gupkagrop.github.io/vaultforge/>.
+- **Как проверить результат Project CI:** открыть последний зелёный запуск `Project CI` → посмотреть таблицу/отчёт `REPORT.md` прямо в `Summary` → скачать `vaultforge-portal-bundle` (ZIP с `audit.json`, `graph.json`, `flashcards.json`, `build_manifest.json`, `REPORT.md`, `site/`) → или открыть живой сайт по ссылке GitHub Pages.
 
 ---
 
