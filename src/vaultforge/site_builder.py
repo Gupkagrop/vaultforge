@@ -43,6 +43,10 @@ _STYLES_CSS = """\
   --err-soft-dark: rgb(248 113 113 / 0.16);
   --grid-dot-light: rgb(100 116 139 / 0.22);
   --grid-dot-dark: rgb(148 163 184 / 0.16);
+  --scrollbar-track-light: #eef2f7;
+  --scrollbar-track-dark: #0f1729;
+  --scrollbar-thumb-light: #94a3b8;
+  --scrollbar-thumb-dark: #475569;
 
   --bg: var(--bg-light);
   --surface: var(--surface-light);
@@ -61,9 +65,12 @@ _STYLES_CSS = """\
   --err: var(--err-light);
   --err-soft: var(--err-soft-light);
   --grid-dot: var(--grid-dot-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
   --radius: 12px;
   --shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 8px 24px rgb(15 23 42 / 0.04);
   color-scheme: light dark;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -85,6 +92,8 @@ _STYLES_CSS = """\
     --err: var(--err-dark);
     --err-soft: var(--err-soft-dark);
     --grid-dot: var(--grid-dot-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
   }
 }
 
@@ -107,6 +116,23 @@ _STYLES_CSS = """\
     --err: light-dark(var(--err-light), var(--err-dark));
     --err-soft: light-dark(var(--err-soft-light), var(--err-soft-dark));
     --grid-dot: light-dark(var(--grid-dot-light), var(--grid-dot-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
   }
 }
 
@@ -143,6 +169,17 @@ body {
 
 code, pre, .mono {
   font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+}
+
+h1, h2, h3, h4 {
+  text-wrap: balance;
+}
+
+.inspector-summary,
+.synthesis-text,
+.flashcard-question,
+.flashcard-answer {
+  text-wrap: pretty;
 }
 
 [hidden] {
@@ -287,7 +324,7 @@ button {
 .nav-tabs button {
   border-color: transparent;
   background: transparent;
-  min-block-size: 34px;
+  min-block-size: 40px;
   padding: 6px 12px;
   border-radius: 8px;
 }
@@ -452,6 +489,7 @@ button.primary:hover {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 800 / 520;
   min-height: 410px;
 }
 
@@ -570,10 +608,19 @@ button.primary:hover {
   stroke: var(--bg);
   stroke-width: 4px;
   stroke-linejoin: round;
+  transition: opacity 0.16s ease;
 }
 
-.node-group[data-selected="true"] .node-label {
+.node-label[data-selected="true"] {
   font-weight: 700;
+}
+
+.node-label[data-dim="true"] {
+  opacity: 0.28;
+}
+
+.inspector-panel {
+  min-height: 620px;
 }
 
 .inspector-panel h3 {
@@ -625,8 +672,8 @@ button.primary:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-block-size: 30px;
-  padding: 4px 10px;
+  min-block-size: 38px;
+  padding: 6px 10px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface-elev);
@@ -806,6 +853,18 @@ td.num-cell {
   .workspace-grid {
     grid-template-columns: 1fr;
   }
+
+  .inspector-panel {
+    min-height: 320px;
+  }
+}
+
+@media (pointer: coarse) {
+  button,
+  .nav-tabs button,
+  .link-pill {
+    min-block-size: 44px;
+  }
 }
 
 @media (max-width: 640px) {
@@ -953,7 +1012,7 @@ _APP_JS = """\
       }
     }
 
-    for (const group of document.querySelectorAll(".node-group")) {
+    for (const group of document.querySelectorAll(".node-group, .node-label")) {
       const nodeSlug = group.dataset.slug;
       const isSelected = nodeSlug === slug;
       const isNeighbor = !isSelected && neighbors.has(nodeSlug);
@@ -1046,6 +1105,7 @@ _APP_JS = """\
     const ns = "http://www.w3.org/2000/svg";
     const nodeById = Object.fromEntries(graph.nodes.map((n) => [n.id, n]));
     const items = [];
+    const labelItems = [];
 
     for (const edge of graph.edges) {
       const src = nodeById[edge.source];
@@ -1081,13 +1141,7 @@ _APP_JS = """\
       circle.setAttribute("r", String(radius));
       circle.setAttribute("class", "node-circle");
 
-      const label = document.createElementNS(ns, "text");
-      label.setAttribute("x", String(node.x));
-      label.setAttribute("y", String(node.y + radius + 15));
-      label.setAttribute("class", "node-label");
-      label.textContent = node.label.length > 26 ? `${node.label.slice(0, 24)}…` : node.label;
-
-      g.append(circle, label);
+      g.append(circle);
       g.addEventListener("click", () => renderInspector(node.id));
       g.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
@@ -1096,9 +1150,19 @@ _APP_JS = """\
         }
       });
       items.push(g);
+
+      const label = document.createElementNS(ns, "text");
+      label.setAttribute("x", String(node.x));
+      label.setAttribute("y", String(node.y + radius + 15));
+      label.setAttribute("class", "node-label");
+      label.setAttribute("aria-hidden", "true");
+      label.dataset.slug = node.id;
+      label.dataset.selected = node.id === selectedSlug ? "true" : "false";
+      label.textContent = node.label.length > 26 ? `${node.label.slice(0, 24)}…` : node.label;
+      labelItems.push(label);
     }
 
-    svg.replaceChildren(...items);
+    svg.replaceChildren(...items, ...labelItems);
   }
 
   function renderNotesDirectory() {
@@ -1114,7 +1178,7 @@ _APP_JS = """\
       tagSelect.appendChild(opt);
     }
 
-    function updateRows() {
+    function updateRows(shouldAnnounce = true) {
       const q = searchInput.value.trim().toLowerCase();
       const tag = tagSelect.value;
       const filtered = graph.nodes.filter((n) => {
@@ -1142,12 +1206,12 @@ _APP_JS = """\
         return tr;
       });
       clearAndAppend(listBox, rows);
-      announce(`Найдено заметок: ${filtered.length}`);
+      if (shouldAnnounce) announce(`Найдено заметок: ${filtered.length}`);
     }
 
-    searchInput.addEventListener("input", updateRows);
-    tagSelect.addEventListener("change", updateRows);
-    updateRows();
+    searchInput.addEventListener("input", () => updateRows(true));
+    tagSelect.addEventListener("change", () => updateRows(true));
+    updateRows(false);
   }
 
   function renderFlashcards() {
@@ -1338,12 +1402,23 @@ def build_portal_site(
         "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700"
         "&family=JetBrains+Mono:wght@400;500;600&display=swap"
     )
+    favicon_url = (
+        "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' "
+        "fill='none' stroke='%232563eb' stroke-width='2'%3E%3Ccircle cx='6' cy='6' r='3'/%3E"
+        "%3Ccircle cx='18' cy='6' r='3'/%3E%3Ccircle cx='12' cy='18' r='3'/%3E"
+        "%3Cpath d='M8.5 7.5 11 15M15.5 7.5 13 15M9 6h6'/%3E%3C/svg%3E"
+    )
+    meta_desc = (
+        "VaultForge — интерактивный портал базы знаний: граф связей, "
+        "TF-IDF рекомендации, аудит Markdown и карточки повторения GigaChat-Pro/Max."
+    )
 
     html = f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{meta_desc}">
   <meta name="color-scheme" content="light dark">
   <script>
     try {{
@@ -1352,6 +1427,7 @@ def build_portal_site(
     }} catch (e) {{}}
   </script>
   <title>VaultForge — Портал базы знаний</title>
+  <link rel="icon" type="image/svg+xml" href="{favicon_url}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="{fonts_url}">
@@ -1387,8 +1463,7 @@ def build_portal_site(
           </button>
           <button type="button" data-view-btn="audit" aria-pressed="false">Аудит и синтез</button>
         </nav>
-        <button type="button" id="theme-toggle" class="theme-toggle-btn"
-                aria-label="Переключить цветовую тему">
+        <button type="button" id="theme-toggle" class="theme-toggle-btn">
           <span class="theme-icon-light">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"
                  fill="none" stroke="currentColor" stroke-width="2">
@@ -1474,7 +1549,7 @@ def build_portal_site(
         <div class="card">
           <div class="graph-box">
             <svg id="knowledge-svg" class="graph-svg" viewBox="0 0 800 520"
-                 role="img" aria-label="Интерактивный граф заметок">
+                 role="group" aria-label="Интерактивный граф заметок">
               <title>Граф заметок VaultForge</title>
             </svg>
           </div>
