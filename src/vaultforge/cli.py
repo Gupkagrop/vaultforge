@@ -48,6 +48,12 @@ def _build_parser() -> argparse.ArgumentParser:
     enrich_cmd.add_argument("--vault", type=Path, default=Path("vault"))
     enrich_cmd.add_argument("--cache", type=Path, default=Path("data/ai_cache.json"))
     enrich_cmd.add_argument("--ai-mode", choices=("live", "deterministic"), default="live")
+    enrich_cmd.add_argument(
+        "--refresh-slug",
+        action="append",
+        default=[],
+        help="Slug заметки для принудительного переобогащения в live-режиме.",
+    )
 
     build_cmd = sub.add_parser("build", help="Собрать отчёт, JSON-артефакты и статический портал.")
     build_cmd.add_argument("--vault", type=Path, default=Path("vault"))
@@ -59,6 +65,7 @@ def _build_parser() -> argparse.ArgumentParser:
     build_cmd.add_argument("--strict-audit", action="store_true")
     build_cmd.add_argument("--fail-on-warnings", action="store_true")
     build_cmd.add_argument("--non-strict-cache", action="store_true")
+    build_cmd.add_argument("--similarity-threshold", type=float, default=0.05)
 
     return parser
 
@@ -113,8 +120,16 @@ def _cmd_enrich(args: argparse.Namespace) -> int:
     notes = load_vault(args.vault)
     report = audit_vault(str(args.vault), notes)
     mode: AiMode = args.ai_mode
+    refresh_slugs: set[str] | None = {str(slug) for slug in args.refresh_slug} or None
     result = asyncio.run(
-        resolve_enrichments(notes, report, ai_mode=mode, cache_path=args.cache, strict_cache=False)
+        resolve_enrichments(
+            notes,
+            report,
+            ai_mode=mode,
+            cache_path=args.cache,
+            strict_cache=False,
+            refresh_slugs=refresh_slugs,
+        )
     )
     if mode == "deterministic":
         fingerprint = compute_vault_fingerprint(notes)
@@ -156,7 +171,12 @@ def _cmd_build(args: argparse.Namespace) -> int:
             strict_cache=not args.non_strict_cache,
         )
     )
-    graph = build_vault_graph(notes, result.enrichments)
+    similarity_threshold: float = args.similarity_threshold
+    graph = build_vault_graph(
+        notes,
+        result.enrichments,
+        similarity_threshold=similarity_threshold,
+    )
     flashcards = _collect_flashcards(notes, result)
 
     manifest = BuildManifest(

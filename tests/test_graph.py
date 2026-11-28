@@ -159,3 +159,40 @@ def test_build_vault_graph_combines_wikilinks_suggestions_and_clusters() -> None
         "caching": ["cache"],
         "concurrency": ["queue"],
     }
+
+
+def test_build_vault_graph_default_threshold_surfaces_low_similarity_suggestions() -> None:
+    """Проверяет порог по умолчанию similarity_threshold=0.05 для слабых связей (0.05..0.14)."""
+    notes = [
+        _make_note(
+            "alpha",
+            "Первый",
+            ["mod1"],
+            "очередь компонент протокол модуль регистр буфер канал",
+        ),
+        _make_note(
+            "beta",
+            "Второй",
+            ["mod2"],
+            "очередь вектор матрица индекс кластер метрика граф",
+        ),
+        _make_note(
+            "gamma",
+            "Третий",
+            ["mod3"],
+            "сертификат шифрование клиент токен повтор задержка ответ",
+        ),
+    ]
+    vectors = compute_tfidf_vectors(notes)
+    sim = cosine_similarity(vectors["alpha"], vectors["beta"])
+    assert 0.05 <= sim < 0.14
+
+    enrichments = {note.slug: build_deterministic_enrichment(note) for note in notes}
+    default_graph = build_vault_graph(notes, enrichments)
+    suggested_pairs = {
+        (edge.source, edge.target) for edge in default_graph.edges if edge.kind == "suggested"
+    }
+    assert suggested_pairs & {("alpha", "beta"), ("beta", "alpha")}
+
+    strict_graph = build_vault_graph(notes, enrichments, similarity_threshold=0.14)
+    assert [edge for edge in strict_graph.edges if edge.kind == "suggested"] == []

@@ -108,6 +108,10 @@ code, pre {
   font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;
@@ -310,6 +314,43 @@ button.primary {
   min-height: 400px;
 }
 
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.85rem;
+  color: var(--text-sub);
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.legend-icon .edge-wikilink {
+  stroke-opacity: 0.85;
+}
+
+.legend-icon .edge-suggested {
+  stroke-opacity: 0.95;
+}
+
+.graph-edge {
+  transition: opacity 0.16s ease, stroke-opacity 0.16s ease, stroke-width 0.16s ease;
+}
+
 .edge-wikilink {
   stroke: var(--text-sub);
   stroke-opacity: 0.55;
@@ -323,19 +364,57 @@ button.primary {
   stroke-dasharray: 5 4;
 }
 
+.graph-edge.edge-wikilink[data-active="true"] {
+  stroke: var(--accent);
+  stroke-opacity: 0.95;
+  stroke-width: 2.8;
+}
+
+.graph-edge.edge-suggested[data-active="true"] {
+  stroke: var(--warn);
+  stroke-opacity: 1;
+  stroke-width: 2.6;
+}
+
+.graph-edge[data-dim="true"] {
+  stroke-opacity: 0.14;
+}
+
 .node-group {
   cursor: pointer;
+  transition: opacity 0.16s ease;
 }
 
 .node-circle {
   fill: var(--surface);
   stroke: var(--accent);
   stroke-width: 2.2;
+  transition: fill 0.16s ease, stroke 0.16s ease, stroke-width 0.16s ease;
 }
 
 .node-group[data-selected="true"] .node-circle {
   fill: var(--accent);
   stroke: var(--text);
+  stroke-width: 3;
+}
+
+.node-group[data-neighbor="true"] .node-circle {
+  fill: var(--muted);
+  stroke: var(--accent);
+  stroke-width: 2.8;
+}
+
+.node-group[data-dim="true"] {
+  opacity: 0.28;
+}
+
+.node-group[data-dim="true"]:hover,
+.node-group[data-dim="true"]:focus-visible {
+  opacity: 0.88;
+}
+
+.node-group:hover .node-circle,
+.node-group:focus-visible .node-circle {
   stroke-width: 3;
 }
 
@@ -345,6 +424,22 @@ button.primary {
   font-weight: 600;
   text-anchor: middle;
   pointer-events: none;
+}
+
+.node-group[data-selected="true"] .node-label {
+  font-weight: 700;
+}
+
+.headings-list {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+}
+
+.inspector-actions {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .toolbar {
@@ -388,6 +483,15 @@ input[type="search"], select {
 .flashcard-stage {
   max-width: 680px;
   margin: 0 auto;
+}
+
+.flashcard-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 
 .flashcard-body {
@@ -511,15 +615,52 @@ _APP_JS = """\
   }
 
   let selectedSlug = graph.nodes[0]?.id ?? null;
+  let activeNoteSlugFilter = null;
+  let fcIndex = 0;
+  let fcRevealed = false;
+  let drawFlashcards = () => {};
+
+  function setFlashcardFilter(slug) {
+    activeNoteSlugFilter = slug || null;
+    fcIndex = 0;
+    fcRevealed = false;
+    drawFlashcards();
+    if (activeNoteSlugFilter) {
+      const node = graph.nodes.find((n) => n.id === activeNoteSlugFilter);
+      announce(`Фильтр карточек: ${node ? node.label : activeNoteSlugFilter}`);
+    } else {
+      announce("Фильтр карточек сброшен: показаны все карточки");
+    }
+  }
 
   function renderInspector(slug) {
-    selectedSlug = slug;
     const node = graph.nodes.find((n) => n.id === slug);
     const box = document.getElementById("node-inspector");
     if (!box || !node) return;
+    selectedSlug = slug;
+
+    const neighbors = new Set();
+    for (const edge of graph.edges) {
+      if (edge.source === slug && edge.target !== slug) {
+        neighbors.add(edge.target);
+      } else if (edge.target === slug && edge.source !== slug) {
+        neighbors.add(edge.source);
+      }
+    }
 
     for (const group of document.querySelectorAll(".node-group")) {
-      group.dataset.selected = group.dataset.slug === slug ? "true" : "false";
+      const nodeSlug = group.dataset.slug;
+      const isSelected = nodeSlug === slug;
+      const isNeighbor = !isSelected && neighbors.has(nodeSlug);
+      group.dataset.selected = isSelected ? "true" : "false";
+      group.dataset.neighbor = isNeighbor ? "true" : "false";
+      group.dataset.dim = !isSelected && !isNeighbor ? "true" : "false";
+    }
+
+    for (const edgeEl of document.querySelectorAll(".graph-edge")) {
+      const isIncident = edgeEl.dataset.source === slug || edgeEl.dataset.target === slug;
+      edgeEl.dataset.active = isIncident ? "true" : "false";
+      edgeEl.dataset.dim = isIncident ? "false" : "true";
     }
 
     const tagsRow = el("div", "tag-list");
@@ -553,14 +694,38 @@ _APP_JS = """\
       linksList.appendChild(el("li", null, "Связи пока не найдены"));
     }
 
-    clearAndAppend(box, [
+    const children = [
       el("h3", null, node.label),
       el("p", "subtitle", `${node.rel_path} · ${node.word_count} слов · PageRank ${node.pagerank}`),
       tagsRow,
       el("p", null, node.summary || node.plain_excerpt),
-      el("h4", null, "Связи заметки"),
-      linksList,
-    ]);
+    ];
+
+    if (node.headings && node.headings.length) {
+      const headingsList = el("ul", "headings-list");
+      for (const heading of node.headings) {
+        headingsList.appendChild(el("li", null, heading));
+      }
+      children.push(el("h4", null, "Разделы заметки"), headingsList);
+    }
+
+    children.push(el("h4", null, "Связи заметки"), linksList);
+
+    const matchingCardsCount = flashcards.filter((card) => card.note_slug === slug).length;
+    if (matchingCardsCount > 0) {
+      const fcBtn = el("button", "primary", `Карточки этой заметки (${matchingCardsCount})`);
+      fcBtn.type = "button";
+      fcBtn.addEventListener("click", () => {
+        setFlashcardFilter(slug);
+        switchView("flashcards");
+        document.getElementById("view-flashcards")?.focus();
+      });
+      const actionsRow = el("div", "inspector-actions");
+      actionsRow.appendChild(fcBtn);
+      children.push(actionsRow);
+    }
+
+    clearAndAppend(box, children);
   }
 
   function renderGraphSvg() {
@@ -579,7 +744,12 @@ _APP_JS = """\
       line.setAttribute("y1", String(src.y));
       line.setAttribute("x2", String(dst.x));
       line.setAttribute("y2", String(dst.y));
-      line.setAttribute("class", edge.kind === "wikilink" ? "edge-wikilink" : "edge-suggested");
+      line.setAttribute(
+        "class",
+        edge.kind === "wikilink" ? "graph-edge edge-wikilink" : "graph-edge edge-suggested"
+      );
+      line.dataset.source = edge.source;
+      line.dataset.target = edge.target;
       items.push(line);
     }
 
@@ -675,43 +845,94 @@ _APP_JS = """\
     const toggleBtn = document.getElementById("fc-toggle");
     const nextBtn = document.getElementById("fc-next");
     const prevBtn = document.getElementById("fc-prev");
+    const filterStatusEl = document.getElementById("fc-filter-status");
+    const resetFilterBtn = document.getElementById("fc-reset-filter");
+    const filterToolbar = document.getElementById("fc-filter-toolbar");
     if (!questionEl || !answerEl || !metaEl || !toggleBtn || !nextBtn || !prevBtn) return;
 
-    let idx = 0;
-    let revealed = false;
-
-    function draw() {
-      if (!flashcards.length) {
-        questionEl.textContent = "Карточки повторения отсутствуют.";
-        answerEl.hidden = true;
-        return;
-      }
-      const card = flashcards[idx];
-      metaEl.textContent =
-        `Карточка ${idx + 1} из ${flashcards.length} · ${card.note_title} (${card.source})`;
-      questionEl.textContent = card.question;
-      answerEl.textContent = card.answer;
-      answerEl.hidden = !revealed;
-      toggleBtn.textContent = revealed ? "Скрыть ответ" : "Показать ответ";
-      toggleBtn.setAttribute("aria-expanded", String(revealed));
+    function getFilteredCards() {
+      if (!activeNoteSlugFilter) return flashcards;
+      return flashcards.filter((card) => card.note_slug === activeNoteSlugFilter);
     }
 
+    function draw() {
+      const visibleCards = getFilteredCards();
+      const isFiltered = activeNoteSlugFilter !== null;
+      if (filterToolbar) {
+        filterToolbar.hidden = !isFiltered;
+      }
+      if (filterStatusEl) {
+        if (isFiltered) {
+          const noteNode = graph.nodes.find((n) => n.id === activeNoteSlugFilter);
+          const fallbackTitle = visibleCards[0]?.note_title ?? activeNoteSlugFilter;
+          const noteName = noteNode ? noteNode.label : fallbackTitle;
+          filterStatusEl.textContent = `Фильтр по заметке: ${noteName} (${visibleCards.length})`;
+          filterStatusEl.hidden = false;
+        } else {
+          filterStatusEl.textContent = "";
+          filterStatusEl.hidden = true;
+        }
+      }
+      if (resetFilterBtn) {
+        resetFilterBtn.hidden = !isFiltered;
+      }
+
+      if (!visibleCards.length) {
+        metaEl.textContent = isFiltered ? "По выбранной заметке 0 карточек" : "";
+        questionEl.textContent = isFiltered
+          ? "Для выбранной заметки карточки повторения отсутствуют."
+          : "Карточки повторения отсутствуют.";
+        answerEl.textContent = "";
+        answerEl.hidden = true;
+        toggleBtn.textContent = "Показать ответ";
+        toggleBtn.setAttribute("aria-expanded", "false");
+        toggleBtn.disabled = true;
+        nextBtn.disabled = true;
+        prevBtn.disabled = true;
+        return;
+      }
+
+      if (fcIndex >= visibleCards.length) fcIndex = 0;
+      const card = visibleCards[fcIndex];
+      metaEl.textContent =
+        `Карточка ${fcIndex + 1} из ${visibleCards.length} · ${card.note_title} (${card.source})`;
+      questionEl.textContent = card.question;
+      answerEl.textContent = card.answer;
+      answerEl.hidden = !fcRevealed;
+      toggleBtn.disabled = false;
+      nextBtn.disabled = false;
+      prevBtn.disabled = false;
+      toggleBtn.textContent = fcRevealed ? "Скрыть ответ" : "Показать ответ";
+      toggleBtn.setAttribute("aria-expanded", String(fcRevealed));
+    }
+
+    drawFlashcards = draw;
+
     toggleBtn.addEventListener("click", () => {
-      revealed = !revealed;
+      if (!getFilteredCards().length) return;
+      fcRevealed = !fcRevealed;
       draw();
     });
     nextBtn.addEventListener("click", () => {
-      if (!flashcards.length) return;
-      idx = (idx + 1) % flashcards.length;
-      revealed = false;
+      const visibleCards = getFilteredCards();
+      if (!visibleCards.length) return;
+      fcIndex = (fcIndex + 1) % visibleCards.length;
+      fcRevealed = false;
       draw();
     });
     prevBtn.addEventListener("click", () => {
-      if (!flashcards.length) return;
-      idx = (idx - 1 + flashcards.length) % flashcards.length;
-      revealed = false;
+      const visibleCards = getFilteredCards();
+      if (!visibleCards.length) return;
+      fcIndex = (fcIndex - 1 + visibleCards.length) % visibleCards.length;
+      fcRevealed = false;
       draw();
     });
+    if (resetFilterBtn) {
+      resetFilterBtn.addEventListener("click", () => {
+        setFlashcardFilter(null);
+        toggleBtn.focus();
+      });
+    }
     draw();
   }
 
@@ -872,6 +1093,30 @@ def build_portal_site(
               <title>Граф заметок VaultForge</title>
             </svg>
           </div>
+          <div class="graph-legend" role="group" aria-label="Легенда графа">
+            <span class="legend-chip">
+              <svg aria-hidden="true" class="legend-icon"
+                   width="28" height="12" viewBox="0 0 28 12">
+                <line x1="2" y1="6" x2="26" y2="6" class="edge-wikilink"></line>
+              </svg>
+              <span>[[wikilink]]</span>
+            </span>
+            <span class="legend-chip">
+              <svg aria-hidden="true" class="legend-icon"
+                   width="28" height="12" viewBox="0 0 28 12">
+                <line x1="2" y1="6" x2="26" y2="6" class="edge-suggested"></line>
+              </svg>
+              <span>TF-IDF рекомендация</span>
+            </span>
+            <span class="legend-chip">
+              <svg aria-hidden="true" class="legend-icon"
+                   width="26" height="16" viewBox="0 0 26 16">
+                <circle cx="6" cy="9" r="3" class="node-circle"></circle>
+                <circle cx="17" cy="8" r="6" class="node-circle"></circle>
+              </svg>
+              <span>PageRank</span>
+            </span>
+          </div>
         </div>
         <aside id="node-inspector" class="card" aria-label="Инспектор выбранной заметки"></aside>
       </div>
@@ -907,9 +1152,13 @@ def build_portal_site(
       </div>
     </section>
 
-    <section id="view-flashcards" hidden>
+    <section id="view-flashcards" tabindex="-1" hidden>
       <h2>Тренажёр активного повторения</h2>
       <div class="card flashcard-stage">
+        <div id="fc-filter-toolbar" class="flashcard-toolbar" hidden>
+          <span id="fc-filter-status" class="badge" hidden></span>
+          <button type="button" id="fc-reset-filter" hidden>Показать все карточки</button>
+        </div>
         <p id="fc-meta" class="subtitle"></p>
         <div class="flashcard-body">
           <h3 id="fc-question"></h3>

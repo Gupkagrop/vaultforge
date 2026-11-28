@@ -33,13 +33,30 @@ jobs:
         run: uv sync --dev
 
       - name: Check lint rules with Ruff
+        id: ruff_check
         run: uv run ruff check .
 
       - name: Check formatting with Ruff
+        id: ruff_format
         run: uv run ruff format --check .
 
       - name: Run strict type checking with Mypy
+        id: mypy
         run: uv run mypy --strict src tests
+
+      - name: Publish static quality summary
+        if: always()
+        run: |
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Static Quality Diagnostic Summary
+
+          | Check | Command | Outcome |
+          | --- | --- | --- |
+          | Ruff lint | `uv run ruff check .` | `${{ steps.ruff_check.outcome }}` |
+          | Ruff format | `uv run ruff format --check .` | `${{ steps.ruff_format.outcome }}` |
+          | Mypy strict | `uv run mypy --strict src tests` | `${{ steps.mypy.outcome }}` |
+
+          EOF
 
   unit-and-concurrency-tests:
     name: Unit & Single-Flight Tests
@@ -57,7 +74,57 @@ jobs:
         run: uv sync --dev
 
       - name: Run pytest suite
-        run: uv run pytest -v --tb=short
+        id: pytest
+        run: uv run pytest -v --tb=short --junitxml=/tmp/pytest-results.xml
+
+      - name: Publish unit test summary
+        if: always()
+        env:
+          PYTEST_OUTCOME: ${{ steps.pytest.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          xml_path = Path("/tmp/pytest-results.xml")
+          outcome = os.environ.get("PYTEST_OUTCOME", "unknown")
+
+          lines = ["## Unit & Concurrency Tests Summary", ""]
+          if not xml_path.is_file():
+              lines.extend(
+                  [
+                      f"- **Step outcome:** `{outcome}`",
+                      "- **Details:** `/tmp/pytest-results.xml` not found (pytest did not run or crashed before writing XML).",
+                  ]
+              )
+          else:
+              root = ET.parse(xml_path).getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+              total = sum(int(s.attrib.get("tests", 0)) for s in suites)
+              failures = sum(int(s.attrib.get("failures", 0)) for s in suites)
+              errors = sum(int(s.attrib.get("errors", 0)) for s in suites)
+              skipped = sum(int(s.attrib.get("skipped", 0)) for s in suites)
+              duration = sum(float(s.attrib.get("time", 0.0)) for s in suites)
+              passed = max(0, total - failures - errors - skipped)
+              failed = failures + errors
+              lines.extend(
+                  [
+                      "| Metric | Value |",
+                      "| --- | --- |",
+                      f"| Step outcome | `{outcome}` |",
+                      f"| Total | {total} |",
+                      f"| Passed | {passed} |",
+                      f"| Failed (failures + errors) | {failed} ({failures} + {errors}) |",
+                      f"| Skipped | {skipped} |",
+                      f"| Duration (s) | {duration:.2f} |",
+                  ]
+              )
+
+          with summary_path.open("a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n\n")
+          PY
 
   vault-integrity-and-smoke:
     name: Vault Integrity & Cached Smoke Build
@@ -76,15 +143,19 @@ jobs:
         run: uv sync --dev
 
       - name: Run strict vault audit
+        id: audit
         run: uv run vaultforge audit --vault vault --fail-on-warnings
 
       - name: Verify AI cache content hashes
+        id: verify_cache
         run: uv run vaultforge verify-cache --vault vault --cache data/ai_cache.json
 
       - name: Build portal in cached mode (smoke)
+        id: smoke_build
         run: uv run vaultforge build --vault vault --ai-mode cached --strict-audit --out /tmp/smoke-dist
 
       - name: Verify smoke build artifacts and audit status
+        id: verify_artifacts
         run: |
           uv run python - <<'PY'
           import json
@@ -95,8 +166,11 @@ jobs:
               out_dir / "audit.json",
               out_dir / "graph.json",
               out_dir / "flashcards.json",
+              out_dir / "build_manifest.json",
               out_dir / "REPORT.md",
               out_dir / "site" / "index.html",
+              out_dir / "site" / "styles.css",
+              out_dir / "site" / "app.js",
           ]
           for path in required_files:
               assert path.is_file(), f"Missing smoke artifact: {path}"
@@ -117,3 +191,55 @@ jobs:
               f"nodes={len(graph['nodes'])} flashcards={len(flashcards)}"
           )
           PY
+
+      - name: Check generated portal JS syntax and DOM safety
+        id: js_check
+        run: |
+          node --check /tmp/smoke-dist/site/app.js
+          uv run python - <<'PY'
+          from pathlib import Path
+
+          app_js = Path("/tmp/smoke-dist/site/app.js").read_text(encoding="utf-8")
+          assert "innerHTML" not in app_js, "Unsafe innerHTML usage detected in /tmp/smoke-dist/site/app.js"
+          print("JS_CHECK_OK")
+          PY
+
+      - name: Negative audit smoke-check (broken wikilink fails)
+        id: negative_audit
+        run: |
+          rm -rf /tmp/bad-vault
+          mkdir -p /tmp/bad-vault
+          cat <<'EOF' > /tmp/bad-vault/broken.md
+          ---
+          title: Broken Link Fixture
+          tags: [smoke, audit]
+          aliases: []
+          created: 2026-11-28
+          status: draft
+          ---
+
+          This fixture intentionally references [[missing-target]] so VaultForge audit must fail with a non-zero exit code.
+          EOF
+          set +e
+          uv run vaultforge audit --vault /tmp/bad-vault
+          ec=$?
+          set -e
+          echo "Negative audit exit code: $ec"
+          test "$ec" -ne 0
+
+      - name: Publish vault integrity and smoke summary
+        if: always()
+        run: |
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Vault Integrity & Smoke Build Summary
+
+          | Check | Outcome |
+          | --- | --- |
+          | Vault strict audit (`--fail-on-warnings`) | `${{ steps.audit.outcome }}` |
+          | AI cache SHA-256 verification (`verify-cache`) | `${{ steps.verify_cache.outcome }}` |
+          | Cached smoke build (`--strict-audit`) | `${{ steps.smoke_build.outcome }}` |
+          | JSON/HTML artifact validation | `${{ steps.verify_artifacts.outcome }}` |
+          | Portal JS syntax & DOM safety (`node --check`, no `innerHTML`) | `${{ steps.js_check.outcome }}` |
+          | Negative audit smoke-check (broken `[[missing-target]]` fails) | `${{ steps.negative_audit.outcome }}` |
+
+          EOF

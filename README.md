@@ -1,5 +1,8 @@
 # VaultForge — компилятор базы знаний, аудитор и однопоточный конвейер GigaChat
 
+[![Quality CI](https://github.com/Gupkagrop/vaultforge/actions/workflows/quality-ci.yml/badge.svg)](https://github.com/Gupkagrop/vaultforge/actions/workflows/quality-ci.yml)
+[![Project CI](https://github.com/Gupkagrop/vaultforge/actions/workflows/project-ci.yml/badge.svg)](https://github.com/Gupkagrop/vaultforge/actions/workflows/project-ci.yml)
+
 > [!NOTE]
 > **Назначение файла:** Главная документация проекта VaultForge — описание цели, ценности для пользователя, архитектуры однопоточного конвейера GigaChat (`SingleFlightQueue` + SHA-256 кэш), команд CLI на базе `uv` и разделения Quality CI и Project CI.
 
@@ -19,9 +22,9 @@
 VaultForge решает обе задачи одним детерминированным конвейером:
 
 1. **Строгий аудит (`audit`):** проверяет YAML frontmatter (`title`, `tags`, `aliases`, `created`, `status`), находит битые `[[wikilinks]]`, изолированные заметки-сироты, дубликаты заголовков и незакрытые code fences, рассчитывает `health_score` (0–100) и завершается с ненулевым кодом при нарушениях.
-2. **Семантический граф знаний (`graph.py`):** строит TF-IDF векторы на чистом Python, вычисляет PageRank заметок, предлагает скрытые связи по косинусному сходству и рассчитывает раскладку графа Fruchterman-Reingold.
+2. **Семантический граф знаний (`graph.py`):** строит TF-IDF векторы на чистом Python, вычисляет PageRank заметок, предлагает скрытые связи по косинусному сходству (по умолчанию с порогом `--similarity-threshold 0.05`) и рассчитывает раскладку графа Fruchterman-Reingold.
 3. **ИИ-обогащение и карточки (`gigachat.py` + `cache.py`):** формирует краткие summary, предложенные теги, карточки активного повторения (`flashcards.json`) и сквозной синтез всей базы знаний.
-4. **Доступный статический портал (`site_builder.py`):** генерирует `index.html`, `styles.css` и `app.js` с интерактивным SVG-графом, инспектором заметок, табличным каталогом с поиском и фильтром по тегам, тренажёром карточек, отчётом аудита и переключением светлой/тёмной темы.
+4. **Доступный статический портал (`site_builder.py`):** генерирует `index.html`, `styles.css` и `app.js` без внешних CDN и `innerHTML` — с интерактивным SVG-графом, легендой связей, инспектором заметок и разделов, табличным каталогом с поиском и фильтром по тегам, тренажёром карточек с фильтром по заметке, отчётом аудита и переключением светлой/тёмной темы.
 
 ---
 
@@ -37,7 +40,7 @@ VaultForge решает обе задачи одним детерминиров�
    - Для обогащения заметок (`enrich_note`) по умолчанию используется **`GigaChat-Pro`**, а для общего синтеза базы знаний (`synthesize_vault`) — **`GigaChat-Max`** (модель можно переопределить через `GIGACHAT_SYNTHESIS_MODEL`, например на `GigaChat-Ultra`).
 3. **Контентно-адресуемый SHA-256 кэш `data/ai_cache.json`:**
    - Каждая заметка имеет SHA-256 `content_hash`, а вся база — общий `vault_fingerprint` и версию промпта `PROMPT_VERSION = "v1"`.
-   - Если содержимое заметок не менялось, обращений к внешнему API не происходит (`cache_hits`), а `verify-cache` гарантирует, что кэш в Git актуален.
+   - Если содержимое заметок не менялось, обращений к внешнему API не происходит (`cache_hits`), а `verify-cache` гарантирует, что кэш в Git актуален. Для точечного обновления отдельной заметки в `live`-режиме служит флаг `--refresh-slug`.
    - Явный выбор режима `--ai-mode`: `cached` (строгая валидация кэша для CI и зарубежных раннеров), `deterministic` (офлайн-TF-IDF эвристики, 0 внешних вызовов) и `live` (однопоточные запросы к GigaChat API).
 4. **Проверка сертификатов Минцифры РФ (`certs/russian_trusted_root_ca.pem`):**
    - Корневые и промежуточные сертификаты загружаются через `ssl.create_default_context().load_verify_locations(...)`.
@@ -83,9 +86,17 @@ uv run vaultforge verify-cache --vault vault --cache data/ai_cache.json
 # Предгенерация или обновление кэша (deterministic или live)
 uv run vaultforge enrich --vault vault --cache data/ai_cache.json --ai-mode deterministic
 
+# Выборочное переобогащение одной/нескольких заметок в live-режиме даже при совпадении content_hash
+uv run vaultforge enrich --vault vault --cache data/ai_cache.json --ai-mode live --refresh-slug 00-index-vaultforge
+
 # Полная сборка отчётов, JSON-артефактов и статического портала в dist/
-uv run vaultforge build --vault vault --ai-mode cached --strict-audit --out dist
+# (--similarity-threshold по умолчанию 0.05 управляет порогом TF-IDF рекомендаций)
+uv run vaultforge build --vault vault --ai-mode cached --strict-audit --similarity-threshold 0.05 --out dist
 ```
+
+Ключевые опции подкоманд:
+- `enrich --refresh-slug <slug>` (можно передавать несколько раз): в `--ai-mode live` помечает указанный `slug` как требующий перегенерации, даже если `content_hash` и `provider == "gigachat"` в `data/ai_cache.json` совпадают.
+- `build --similarity-threshold <float>` (по умолчанию `0.05`): минимальное косинусное сходство TF-IDF между несвязанными заметками для добавления `suggested`-ребра в граф знаний.
 
 ### 4. Локальные проверки качества (Quality Gate)
 
@@ -104,7 +115,7 @@ uv run pytest -v
 
 | Workflow | Файл | Триггеры | Назначение и ключевые проверки |
 | --- | --- | --- | --- |
-| **Quality CI** | [.github/workflows/quality-ci.yml](.github/workflows/quality-ci.yml) | `push` (`main`, `**`), `pull_request` (`main`) | Контроль качества кода и инвариантов без компромиссов: 1) `static-quality` (`ruff check`, `ruff format --check`, `mypy --strict src tests`); 2) `unit-and-concurrency-tests` (`pytest -v --tb=short`, в т.ч. проверка `SingleFlightQueue` на `peak_concurrency == 1`); 3) `vault-integrity-and-smoke` (`audit --fail-on-warnings`, `verify-cache`, `build --ai-mode cached --strict-audit` в `/tmp/smoke-dist` и проверка всех выходных артефактов и `audit.passed == True`). |
+| **Quality CI** | [.github/workflows/quality-ci.yml](.github/workflows/quality-ci.yml) | `push` (`main`, `**`), `pull_request` (`main`) | Контроль качества кода и инвариантов без компромиссов: 1) `static-quality` (`ruff check`, `ruff format --check`, `mypy --strict src tests` + таблица исходов в `$GITHUB_STEP_SUMMARY`); 2) `unit-and-concurrency-tests` (`pytest -v --tb=short --junitxml=/tmp/pytest-results.xml`, проверка `SingleFlightQueue` на `peak_concurrency == 1` + Python-отчёт `total/passed/failed/skipped` в `$GITHUB_STEP_SUMMARY`); 3) `vault-integrity-and-smoke` (`audit --fail-on-warnings`, `verify-cache`, `build --ai-mode cached --strict-audit` в `/tmp/smoke-dist`, проверка JSON/HTML-артефактов, `node --check /tmp/smoke-dist/site/app.js` + запрет `innerHTML`, негативный smoke-check аудита на сломанной ссылке `[[missing-target]]` с ожиданием `exit != 0` и итоговая сводка в `$GITHUB_STEP_SUMMARY`). |
 | **Project CI** | [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | `push` (`main`), `workflow_dispatch` (`ai_mode`: `cached \| deterministic \| live`) | Продуктовая сборка и публикация: 1) `build-portal` собирает `dist/`, записывает сводку и `dist/REPORT.md` в `$GITHUB_STEP_SUMMARY`, публикует артефакт `vaultforge-portal-bundle` (`actions/upload-artifact@v4`) и подготавливает `dist/site`; 2) `deploy-pages` публикует статический портал на GitHub Pages (`actions/deploy-pages@v4`). |
 
 ---

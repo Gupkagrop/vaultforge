@@ -323,6 +323,8 @@ class GigaChatClient:
             'пояснений: {"summary": "...", "suggested_tags": ["tag1", "tag2"], '
             '"flashcards": [{"question": "...", "answer": "..."}]}. '
             "Сделай 1-2 предложения summary, до 3 тегов в kebab-case и 2-3 карточки. "
+            "Запрещено создавать карточки про JSON, кавычки или правила форматирования. "
+            "Вопросы должны касаться только инженерной сути заметки. "
             "Внутри строковых значений используй «ёлочки» вместо двойных кавычек."
         )
         user_prompt = (
@@ -429,6 +431,7 @@ async def resolve_enrichments(
     cache_path: Path,
     strict_cache: bool = True,
     client: GigaChatClient | None = None,
+    refresh_slugs: set[str] | None = None,
 ) -> PipelineResult:
     """Разрешает обогащения и синтез в одном из явных режимов: deterministic | cached | live."""
     fingerprint = compute_vault_fingerprint(notes)
@@ -443,12 +446,15 @@ async def resolve_enrichments(
     enrichments: dict[str, AiNoteEnrichment] = {}
     misses: list[NoteDoc] = []
     cache_hits = 0
+    force_refresh = refresh_slugs if ai_mode == "live" and refresh_slugs else set()
 
     for note in notes:
         cached = store.notes.get(note.slug)
         provider_ok = ai_mode != "live" or (cached is not None and cached.provider == "gigachat")
+        forced = note.slug in force_refresh
         if (
-            cached
+            not forced
+            and cached
             and provider_ok
             and cached.content_hash == note.content_hash
             and cached.prompt_version == PROMPT_VERSION

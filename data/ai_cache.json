@@ -162,16 +162,12 @@
       "content_hash": "05359f5855d927d828b909f9e07a210f9ed398c6d5021f8f40d3b07a51cdbece",
       "flashcards": [
         {
-          "answer": "Метрика, отражающая важность слова в документе относительно всего корпуса документов.",
-          "question": "Что такое TF-IDF?"
+          "answer": "Алгоритм PageRank.",
+          "question": "Какой алгоритм используется для определения важности узлов в графе?"
         },
         {
-          "answer": "Коэффициент затухания равен 0.85.",
-          "question": "Какой коэффициент затухания используется в реализации PageRank?"
-        },
-        {
-          "answer": "Кавычки в тексте, используемые вместо стандартных двойных кавычек.",
-          "question": "«Ёлочками» обозначают:"
+          "answer": "Раскладка графа Fruchterman-Reingold.",
+          "question": "Какая раскладка применяется для размещения узлов графа?"
         }
       ],
       "model": "GigaChat-Pro",
@@ -180,9 +176,9 @@
       "suggested_tags": [
         "tf-idf",
         "pagerank",
-        "knowledge-graph-layout"
+        "knowledge-map"
       ],
-      "summary": "Реализация алгоритмов TF-IDF, PageRank и метода раскладки графа Fruchterman-Reingold для создания карты знаний из Markdown-документов."
+      "summary": "Заметка описывает процесс превращения Markdown-файлов в карту знаний с использованием алгоритмов TF-IDF, PageRank и раскладки графа Fruchterman-Reingold."
     }
   },
   "schema_version": "1.0",

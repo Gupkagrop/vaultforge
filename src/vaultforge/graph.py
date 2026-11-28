@@ -225,7 +225,7 @@ def build_vault_graph(
     notes: list[NoteDoc],
     enrichments: dict[str, AiNoteEnrichment],
     *,
-    similarity_threshold: float = 0.14,
+    similarity_threshold: float = 0.05,
 ) -> VaultGraph:
     """Собирает граф знаний с прямыми wikilinks, TF-IDF рекомендациями и раскладкой."""
     target_index, _ = build_target_index(notes)
