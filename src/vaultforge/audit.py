@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from vaultforge.models import AuditIssue, AuditReport, BuildManifest, NoteDoc, VaultGraph
+from vaultforge.models import (
+    AuditIssue,
+    AuditReport,
+    AuditSeverity,
+    BuildManifest,
+    NoteDoc,
+    VaultGraph,
+)
 from vaultforge.parser import slugify_name
 
 
@@ -120,7 +127,9 @@ def _collect_note_structure_issues(note: NoteDoc, issues: list[AuditIssue]) -> N
             )
         )
     for err in note.frontmatter_errors:
-        severity = "error" if "Некорректный YAML" in err or "словарём" in err else "warning"
+        severity: AuditSeverity = (
+            "error" if "Некорректный YAML" in err or "словарём" in err else "warning"
+        )
         issues.append(
             AuditIssue(
                 code="FRONTMATTER_INVALID" if severity == "error" else "FRONTMATTER_INCOMPLETE",
@@ -157,7 +166,8 @@ def format_report_markdown(
         f"- **Заметок / Wikilinks / Битых ссылок / Сирот:** {report.total_notes} / "
         f"{report.total_links} / {report.broken_links} / {report.orphan_notes}",
         f"- **Режим ИИ:** `{manifest.ai_mode}` ({manifest.ai_provider_summary})",
-        f"- **Кэш / Запросы / Токены:** hits={manifest.cache_hits}, misses={manifest.cache_misses}, "
+        f"- **Кэш / Запросы / Токены:** hits={manifest.cache_hits}, "
+        f"misses={manifest.cache_misses}, "
         f"live_calls={manifest.live_calls}, total_tokens={manifest.total_tokens}",
         "",
         "## Синтез базы знаний",

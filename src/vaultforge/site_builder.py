@@ -687,7 +687,8 @@ _APP_JS = """\
         return;
       }
       const card = flashcards[idx];
-      metaEl.textContent = `Карточка ${idx + 1} из ${flashcards.length} · ${card.note_title} (${card.source})`;
+      metaEl.textContent =
+        `Карточка ${idx + 1} из ${flashcards.length} · ${card.note_title} (${card.source})`;
       questionEl.textContent = card.question;
       answerEl.textContent = card.answer;
       answerEl.hidden = !revealed;
@@ -733,10 +734,16 @@ _APP_JS = """\
 
     const rows = audit.issues.map((issue) => {
       const tr = el("tr");
-      const badgeCls = issue.severity === "error" ? "err" : issue.severity === "warning" ? "warn" : "";
+      const badgeCls =
+        issue.severity === "error" ? "err" : issue.severity === "warning" ? "warn" : "";
       const sevTd = el("td");
       sevTd.appendChild(el("span", `badge ${badgeCls}`, issue.severity.toUpperCase()));
-      tr.append(sevTd, el("td", null, issue.code), el("td", null, issue.note_path), el("td", null, issue.message));
+      tr.append(
+        sevTd,
+        el("td", null, issue.code),
+        el("td", null, issue.note_path),
+        el("td", null, issue.message)
+      );
       return tr;
     });
     clearAndAppend(issuesEl, rows);
@@ -783,7 +790,8 @@ def build_portal_site(
   <meta name="color-scheme" content="light dark">
   <script>
     try {{
-      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+      const savedTheme = localStorage.getItem("color-scheme") ?? "light dark";
+      document.querySelector('meta[name="color-scheme"]').content = savedTheme;
     }} catch (e) {{}}
   </script>
   <title>VaultForge — Портал базы знаний</title>
@@ -794,7 +802,8 @@ def build_portal_site(
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24"
+             fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="6" cy="6" r="3"></circle>
           <circle cx="18" cy="6" r="3"></circle>
           <circle cx="12" cy="18" r="3"></circle>
@@ -808,8 +817,12 @@ def build_portal_site(
       <div class="controls">
         <nav aria-label="Разделы портала" class="nav-tabs">
           <button type="button" data-view-btn="graph" aria-pressed="true">Граф знаний</button>
-          <button type="button" data-view-btn="notes" aria-pressed="false">Заметки ({audit.total_notes})</button>
-          <button type="button" data-view-btn="flashcards" aria-pressed="false">Карточки ({len(flashcards)})</button>
+          <button type="button" data-view-btn="notes" aria-pressed="false">
+            Заметки ({audit.total_notes})
+          </button>
+          <button type="button" data-view-btn="flashcards" aria-pressed="false">
+            Карточки ({len(flashcards)})
+          </button>
           <button type="button" data-view-btn="audit" aria-pressed="false">Аудит и синтез</button>
         </nav>
         <button type="button" id="theme-toggle" aria-label="Переключить цветовую тему">
@@ -826,7 +839,9 @@ def build_portal_site(
       <div class="metrics-grid">
         <div class="card">
           <div class="metric-label">Health Score</div>
-          <div class="metric-value">{audit.health_score}/100 <span class="badge {status_class}">{status_label}</span></div>
+          <div class="metric-value">
+            {audit.health_score}/100 <span class="badge {status_class}">{status_label}</span>
+          </div>
         </div>
         <div class="card">
           <div class="metric-label">Заметки / Wikilinks</div>
@@ -845,11 +860,15 @@ def build_portal_site(
 
     <section id="view-graph">
       <h2>Карта связей базы знаний</h2>
-      <p class="subtitle">Сплошные линии — явные <code>[[wikilinks]]</code>; пунктир — скрытые связи по TF-IDF. Доступный табличный вид находится на вкладке «Заметки».</p>
+      <p class="subtitle">
+        Сплошные линии — явные <code>[[wikilinks]]</code>; пунктир — скрытые связи по TF-IDF.
+        Доступный табличный вид находится на вкладке «Заметки».
+      </p>
       <div class="workspace-grid">
         <div class="card">
           <div class="graph-box">
-            <svg id="knowledge-svg" class="graph-svg" viewBox="0 0 800 520" role="img" aria-label="Интерактивный граф заметок">
+            <svg id="knowledge-svg" class="graph-svg" viewBox="0 0 800 520"
+                 role="img" aria-label="Интерактивный граф заметок">
               <title>Граф заметок VaultForge</title>
             </svg>
           </div>
@@ -898,7 +917,9 @@ def build_portal_site(
         </div>
         <div class="controls">
           <button type="button" id="fc-prev">Назад</button>
-          <button type="button" id="fc-toggle" class="primary" aria-expanded="false">Показать ответ</button>
+          <button type="button" id="fc-toggle" class="primary" aria-expanded="false">
+            Показать ответ
+          </button>
           <button type="button" id="fc-next">Далее</button>
         </div>
       </div>

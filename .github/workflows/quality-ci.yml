@@ -1,0 +1,119 @@
+name: Quality CI
+
+on:
+  push:
+    branches:
+      - main
+      - "**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  static-quality:
+    name: Static Quality (ruff + mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: uv sync --dev
+
+      - name: Check lint rules with Ruff
+        run: uv run ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run ruff format --check .
+
+      - name: Run strict type checking with Mypy
+        run: uv run mypy --strict src tests
+
+  unit-and-concurrency-tests:
+    name: Unit & Single-Flight Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: uv sync --dev
+
+      - name: Run pytest suite
+        run: uv run pytest -v --tb=short
+
+  vault-integrity-and-smoke:
+    name: Vault Integrity & Cached Smoke Build
+    needs: [static-quality, unit-and-concurrency-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: uv sync --dev
+
+      - name: Run strict vault audit
+        run: uv run vaultforge audit --vault vault --fail-on-warnings
+
+      - name: Verify AI cache content hashes
+        run: uv run vaultforge verify-cache --vault vault --cache data/ai_cache.json
+
+      - name: Build portal in cached mode (smoke)
+        run: uv run vaultforge build --vault vault --ai-mode cached --strict-audit --out /tmp/smoke-dist
+
+      - name: Verify smoke build artifacts and audit status
+        run: |
+          uv run python - <<'PY'
+          import json
+          from pathlib import Path
+
+          out_dir = Path("/tmp/smoke-dist")
+          required_files = [
+              out_dir / "audit.json",
+              out_dir / "graph.json",
+              out_dir / "flashcards.json",
+              out_dir / "REPORT.md",
+              out_dir / "site" / "index.html",
+          ]
+          for path in required_files:
+              assert path.is_file(), f"Missing smoke artifact: {path}"
+              assert path.stat().st_size > 0, f"Empty smoke artifact: {path}"
+
+          audit = json.loads((out_dir / "audit.json").read_text(encoding="utf-8"))
+          assert audit.get("passed") is True, f"Expected audit.passed to be True, got: {audit}"
+
+          graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
+          assert len(graph.get("nodes", [])) > 0, "Expected non-empty graph nodes"
+
+          flashcards = json.loads((out_dir / "flashcards.json").read_text(encoding="utf-8"))
+          assert isinstance(flashcards, list) and len(flashcards) > 0, "Expected generated flashcards"
+
+          print(
+              f"SMOKE_OK notes={audit.get('total_notes')} "
+              f"health={audit.get('health_score')}/100 "
+              f"nodes={len(graph['nodes'])} flashcards={len(flashcards)}"
+          )
+          PY

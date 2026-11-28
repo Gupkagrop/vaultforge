@@ -1,4 +1,4 @@
-"""Однопоточный клиент GigaChat API с очередью SingleFlightQueue и роутингом тарифов."""
+"""Однопоточный клиент GigaChat API на базе SingleFlightQueue и роутинга тарифов."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import ssl
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 
@@ -26,6 +26,7 @@ from vaultforge.cache import (
     save_cache,
 )
 from vaultforge.models import (
+    AiCacheStore,
     AiMode,
     AiNoteEnrichment,
     AuditReport,
@@ -41,7 +42,7 @@ _DEFAULT_CA_PATH = Path("certs/russian_trusted_root_ca.pem")
 
 
 class GigaChatError(RuntimeError):
-    """Базовая ошибка взаимодействия с GigaChat API."""
+    """Базовая ошибка при обращении к GigaChat API."""
 
 
 class GigaChatAuthError(GigaChatError):
@@ -57,7 +58,7 @@ class GigaChatConfig:
     oauth_url: str = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
     api_base: str = "https://gigachat.devices.sberbank.ru/api/v1"
     ca_bundle: Path | None = _DEFAULT_CA_PATH
-    note_model: str = "GigaChat"
+    note_model: str = "GigaChat-Pro"
     synthesis_model: str = "GigaChat-Max"
     connect_timeout: float = 5.0
     read_timeout: float = 30.0
@@ -74,12 +75,16 @@ class GigaChatConfig:
             )
         ca_raw = os.environ.get("GIGACHAT_CA_BUNDLE", str(_DEFAULT_CA_PATH)).strip()
         ca_path = Path(ca_raw) if ca_raw else None
+        note_model = os.environ.get("GIGACHAT_NOTE_MODEL", "GigaChat-Pro").strip() or "GigaChat-Pro"
+        synthesis_model = (
+            os.environ.get("GIGACHAT_SYNTHESIS_MODEL", "GigaChat-Max").strip() or "GigaChat-Max"
+        )
         return cls(
             credentials=credentials,
             scope=os.environ.get("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip(),
             ca_bundle=ca_path,
-            note_model=os.environ.get("GIGACHAT_NOTE_MODEL", "GigaChat").strip(),
-            synthesis_model=os.environ.get("GIGACHAT_SYNTHESIS_MODEL", "GigaChat-Max").strip(),
+            note_model=note_model,
+            synthesis_model=synthesis_model,
         )
 
 
@@ -154,7 +159,7 @@ class GigaChatClient:
         self,
         transport: httpx.AsyncBaseTransport | None,
     ) -> httpx.AsyncClient:
-        """Создаёт httpx.AsyncClient с проверкой сертификатов Минцифры (при наличии PEM)."""
+        """Создаёт httpx.AsyncClient для работы через CA Минцифры (при заданном пути)."""
         timeout = httpx.Timeout(
             connect=self.config.connect_timeout,
             read=self.config.read_timeout,
@@ -164,12 +169,18 @@ class GigaChatClient:
         if transport is not None:
             return httpx.AsyncClient(timeout=timeout, transport=transport)
 
-        verify: ssl.SSLContext | bool = True
-        if self.config.ca_bundle and self.config.ca_bundle.exists():
-            ctx = ssl.create_default_context()
-            ctx.load_verify_locations(cafile=str(self.config.ca_bundle))
-            verify = ctx
-        return httpx.AsyncClient(timeout=timeout, verify=verify)
+        if self.config.ca_bundle is None:
+            return httpx.AsyncClient(timeout=timeout, verify=True)
+
+        if not self.config.ca_bundle.exists():
+            raise GigaChatError(
+                f"Файл CA-сертификатов не найден: {self.config.ca_bundle}. "
+                "Проверьте путь GIGACHAT_CA_BUNDLE для подключения к GigaChat."
+            )
+
+        ctx = ssl.create_default_context()
+        ctx.load_verify_locations(cafile=str(self.config.ca_bundle))
+        return httpx.AsyncClient(timeout=timeout, verify=ctx)
 
     async def __aenter__(self) -> GigaChatClient:
         return self
@@ -182,7 +193,7 @@ class GigaChatClient:
         await self._client.aclose()
 
     async def _ensure_access_token(self) -> str:
-        """Возвращает актуальный OAuth-токен, обновляя его за 60с до истечения."""
+        """Возвращает актуальный OAuth-токен, обновляя токен за 60 секунд до истечения."""
         now = time.time()
         if self._token.access_token and now < self._token.expires_at - 60.0:
             return self._token.access_token
@@ -220,17 +231,27 @@ class GigaChatClient:
         self,
         method: str,
         url: str,
-        **kwargs: object,
+        headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+        json_body: dict[str, object] | None = None,
     ) -> httpx.Response:
-        """Выполняет HTTP-запрос с экспоненциальным backoff при 429/5xx и таймаутах."""
+        """Выполняет HTTP-запрос, применяя экспоненциальный backoff при 429/5xx и таймаутах."""
         last_exc: Exception | None = None
         for attempt in range(self.config.max_retries + 1):
             try:
-                response = await self._client.request(method, url, **kwargs)  # type: ignore[arg-type]
+                response = await self._client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    data=data,
+                    json=json_body,
+                )
             except httpx.HTTPError as exc:
                 last_exc = exc
                 if attempt >= self.config.max_retries:
-                    raise GigaChatError(f"Сетевая ошибка GigaChat ({type(exc).__name__}): {exc}") from exc
+                    raise GigaChatError(
+                        f"Сетевая ошибка GigaChat ({type(exc).__name__}): {exc}"
+                    ) from exc
                 self.queue.telemetry.retries += 1
                 await self._sleep(self.config.backoff_base_seconds * (2**attempt))
                 continue
@@ -261,7 +282,7 @@ class GigaChatClient:
                 "Accept": "application/json",
                 "Content-Type": "application/json",
             }
-            body = {
+            body: dict[str, object] = {
                 "model": model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
@@ -272,7 +293,12 @@ class GigaChatClient:
                 "stream": False,
             }
             url = f"{self.config.api_base.rstrip('/')}/chat/completions"
-            response = await self._request_with_retries("POST", url, headers=headers, json=body)
+            response = await self._request_with_retries(
+                "POST",
+                url,
+                headers=headers,
+                json_body=body,
+            )
             if response.status_code == 401:
                 self._token = _TokenState()
                 raise GigaChatAuthError("Токен GigaChat отклонён (401)")
@@ -291,7 +317,7 @@ class GigaChatClient:
         return await self.queue.execute(_op)
 
     async def enrich_note(self, note: NoteDoc) -> tuple[AiNoteEnrichment, int]:
-        """Обогащает одну заметку через тариф GigaChat (Lite) за 1 структурированный запрос."""
+        """Обогащает одну заметку через тариф GigaChat-Pro за 1 структурированный запрос."""
         system_prompt = (
             "Ты инженерный ассистент по базам знаний. Верни строго JSON-объект без пояснений: "
             '{"summary": "...", "suggested_tags": ["tag1", "tag2"], '
@@ -309,12 +335,18 @@ class GigaChatClient:
             user_prompt=user_prompt,
         )
         parsed = _extract_json_object(raw)
+        raw_cards = parsed.get("flashcards")
         cards = [
             FlashcardDraft(question=str(c["question"]).strip(), answer=str(c["answer"]).strip())
-            for c in parsed.get("flashcards", [])
+            for c in (raw_cards if isinstance(raw_cards, list) else [])
             if isinstance(c, dict) and c.get("question") and c.get("answer")
         ]
-        tags = [str(t).strip().lower().lstrip("#") for t in parsed.get("suggested_tags", []) if str(t).strip()]
+        raw_tags = parsed.get("suggested_tags")
+        tags = [
+            str(t).strip().lower().lstrip("#")
+            for t in (raw_tags if isinstance(raw_tags, list) else [])
+            if str(t).strip()
+        ]
         enrichment = AiNoteEnrichment(
             content_hash=note.content_hash,
             model=self.config.note_model,
@@ -334,12 +366,14 @@ class GigaChatClient:
     ) -> tuple[VaultSynthesisRecord, int]:
         """Выполняет кросс-заметочный синтез через старшую модель GigaChat-Max."""
         system_prompt = (
-            "Ты архитектор систем знаний. На основе списка заметок сформулируй связный синтез "
+            "Ты архитектор систем знаний. Исходя из списка заметок сформулируй связный синтез "
             "базы знаний (3-4 предложения на русском: ключевые темы, связи и пробелы)."
         )
-        digest_lines = [
-            f"- {n.title} ({', '.join(n.tags)}): {enrichments[n.slug].summary}" for n in notes[:20]
-        ]
+        digest_lines: list[str] = []
+        for note in notes[:20]:
+            enrichment = enrichments.get(note.slug)
+            summary = enrichment.summary if enrichment is not None else note.plain_text[:200]
+            digest_lines.append(f"- {note.title} ({', '.join(note.tags)}): {summary}")
         raw, tokens = await self.chat_completion(
             model=self.config.synthesis_model,
             system_prompt=system_prompt,
@@ -379,11 +413,9 @@ async def resolve_enrichments(
     """Разрешает обогащения и синтез в одном из явных режимов: deterministic | cached | live."""
     fingerprint = compute_vault_fingerprint(notes)
     if ai_mode == "deterministic":
-        enrichments = {note.slug: build_deterministic_enrichment(note) for note in notes}
-        synthesis = build_deterministic_synthesis(notes, report, fingerprint)
         return PipelineResult(
-            enrichments=enrichments,
-            synthesis=synthesis,
+            enrichments={note.slug: build_deterministic_enrichment(note) for note in notes},
+            synthesis=build_deterministic_synthesis(notes, report, fingerprint),
             provider_summary="deterministic offline NLP (0 live calls)",
         )
 
@@ -394,7 +426,11 @@ async def resolve_enrichments(
 
     for note in notes:
         cached = store.notes.get(note.slug)
-        if cached and cached.content_hash == note.content_hash and cached.prompt_version == PROMPT_VERSION:
+        if (
+            cached
+            and cached.content_hash == note.content_hash
+            and cached.prompt_version == PROMPT_VERSION
+        ):
             enrichments[note.slug] = cached
             cache_hits += 1
         else:
@@ -448,13 +484,10 @@ async def _run_live_pipeline(
     fingerprint: str,
     cache_hits: int,
     cache_path: Path,
-    store: object,
+    store: AiCacheStore,
     client: GigaChatClient | None,
 ) -> PipelineResult:
     """Выполняет live-обогащение недостающих заметок строго последовательно (1 поток)."""
-    from vaultforge.models import AiCacheStore
-
-    assert isinstance(store, AiCacheStore)
     total_tokens = 0
     live_calls = 0
 

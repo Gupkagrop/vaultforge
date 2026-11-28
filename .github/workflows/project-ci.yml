@@ -1,0 +1,88 @@
+name: Project CI
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      ai_mode:
+        description: "Режим ИИ-обогащения при сборке портала"
+        required: false
+        type: choice
+        default: cached
+        options:
+          - cached
+          - deterministic
+          - live
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-portal:
+    name: Build VaultForge Portal
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: uv sync --dev
+
+      - name: Build knowledge portal and artifacts
+        env:
+          GIGACHAT_CREDENTIALS: ${{ secrets.GIGACHAT_CREDENTIALS }}
+          GIGACHAT_SCOPE: GIGACHAT_API_PERS
+        run: uv run vaultforge build --vault vault --ai-mode "${{ inputs.ai_mode || 'cached' }}" --strict-audit --out dist
+
+      - name: Publish build summary and REPORT.md
+        run: |
+          {
+            echo "## VaultForge Project CI — Сводка сборки портала"
+            echo ""
+            echo "- **Режим ИИ (`--ai-mode`):** \`${{ inputs.ai_mode || 'cached' }}\`"
+            echo "- **Артефакт сборки:** \`vaultforge-portal-bundle\` (\`dist/\`)"
+            echo "- **Ветка / коммит:** \`${{ github.ref_name }}\` (\`${{ github.sha }}\`)"
+            echo ""
+            cat dist/REPORT.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload portal bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultforge-portal-bundle
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-portal
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

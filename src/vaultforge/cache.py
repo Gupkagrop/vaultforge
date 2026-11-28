@@ -29,7 +29,9 @@ class CacheValidationError(RuntimeError):
 
 def compute_vault_fingerprint(notes: list[NoteDoc]) -> str:
     """Вычисляет детерминированный SHA-256 отпечаток всего состава и хэшей заметок."""
-    payload = "\n".join(f"{n.rel_path}:{n.content_hash}" for n in sorted(notes, key=lambda x: x.slug))
+    payload = "\n".join(
+        f"{n.rel_path}:{n.content_hash}" for n in sorted(notes, key=lambda x: x.slug)
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -49,7 +51,10 @@ def save_cache(cache_path: Path, store: AiCacheStore) -> None:
         notes=dict(sorted(store.notes.items())),
         synthesis=dict(sorted(store.synthesis.items())),
     )
-    serialized = json.dumps(ordered.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    serialized = (
+        json.dumps(ordered.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True)
+        + "\n"
+    )
     fd, tmp_name = tempfile.mkstemp(dir=str(cache_path.parent), prefix=".ai_cache_", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
@@ -112,7 +117,8 @@ def build_deterministic_synthesis(
     tag_counts: Counter[str] = Counter(tag for note in notes for tag in note.tags)
     top_tags = ", ".join(f"#{tag} ({cnt})" for tag, cnt in tag_counts.most_common(5)) or "без тегов"
     text = (
-        f"База знаний содержит {report.total_notes} заметок и {report.total_links} внутренних связей "
+        f"База знаний содержит {report.total_notes} заметок и "
+        f"{report.total_links} внутренних связей "
         f"(Health Score {report.health_score}/100). Доминирующие тематические кластеры: {top_tags}."
     )
     return VaultSynthesisRecord(

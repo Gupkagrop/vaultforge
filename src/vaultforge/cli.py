@@ -10,19 +10,26 @@ import sys
 from pathlib import Path
 
 from vaultforge.audit import audit_vault, format_report_markdown
-from vaultforge.cache import CacheValidationError, PROMPT_VERSION, compute_vault_fingerprint, load_cache
+from vaultforge.cache import (
+    PROMPT_VERSION,
+    CacheValidationError,
+    compute_vault_fingerprint,
+    load_cache,
+)
 from vaultforge.gigachat import GigaChatError, PipelineResult, resolve_enrichments
 from vaultforge.graph import build_vault_graph
-from vaultforge.models import AiMode, BuildManifest, Flashcard
+from vaultforge.models import AiMode, BuildManifest, Flashcard, NoteDoc
 from vaultforge.parser import load_vault
 from vaultforge.site_builder import build_portal_site
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """Создаёт парсер подкоманд CLI с детерминированными флагами."""
+    """Создаёт парсер подкоманд CLI и настраивает детерминированные флаги."""
     parser = argparse.ArgumentParser(
         prog="vaultforge",
-        description="Аудит Markdown/Obsidian-базы знаний, граф связей и однопоточный GigaChat-конвейер.",
+        description=(
+            "Аудит Markdown/Obsidian-базы знаний, граф связей и однопоточный GigaChat-конвейер."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -35,7 +42,9 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_cmd.add_argument("--vault", type=Path, default=Path("vault"))
     verify_cmd.add_argument("--cache", type=Path, default=Path("data/ai_cache.json"))
 
-    enrich_cmd = sub.add_parser("enrich", help="Обновить кэш обогащений (live GigaChat или deterministic).")
+    enrich_cmd = sub.add_parser(
+        "enrich", help="Обновить кэш обогащений (live GigaChat или deterministic)."
+    )
     enrich_cmd.add_argument("--vault", type=Path, default=Path("vault"))
     enrich_cmd.add_argument("--cache", type=Path, default=Path("data/ai_cache.json"))
     enrich_cmd.add_argument("--ai-mode", choices=("live", "deterministic"), default="live")
@@ -44,7 +53,9 @@ def _build_parser() -> argparse.ArgumentParser:
     build_cmd.add_argument("--vault", type=Path, default=Path("vault"))
     build_cmd.add_argument("--out", type=Path, default=Path("dist"))
     build_cmd.add_argument("--cache", type=Path, default=Path("data/ai_cache.json"))
-    build_cmd.add_argument("--ai-mode", choices=("cached", "deterministic", "live"), default="cached")
+    build_cmd.add_argument(
+        "--ai-mode", choices=("cached", "deterministic", "live"), default="cached"
+    )
     build_cmd.add_argument("--strict-audit", action="store_true")
     build_cmd.add_argument("--fail-on-warnings", action="store_true")
     build_cmd.add_argument("--non-strict-cache", action="store_true")
@@ -71,7 +82,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify_cache(args: argparse.Namespace) -> int:
-    """Проверяет совпадение SHA-256 всех заметок и синтеза с кэшем."""
+    """Проверяет совпадение SHA-256 всех заметок и синтеза относительно кэша."""
     notes = load_vault(args.vault)
     store = load_cache(args.cache)
     fingerprint = compute_vault_fingerprint(notes)
@@ -131,7 +142,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         for issue in report.issues:
-            print(f"  - [{issue.severity.upper()}] {issue.code} ({issue.note_path}): {issue.message}", file=sys.stderr)
+            prefix = f"  - [{issue.severity.upper()}] {issue.code}"
+            print(f"{prefix} ({issue.note_path}): {issue.message}", file=sys.stderr)
         return 1
 
     ai_mode: AiMode = args.ai_mode
@@ -148,7 +160,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
     flashcards = _collect_flashcards(notes, result)
 
     manifest = BuildManifest(
-        generated_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        generated_at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         ai_mode=ai_mode,
         ai_provider_summary=result.provider_summary,
         vault_synthesis=result.synthesis.synthesis,
@@ -167,12 +179,19 @@ def _cmd_build(args: argparse.Namespace) -> int:
     (out_dir / "audit.json").write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
     (out_dir / "graph.json").write_text(graph.model_dump_json(indent=2) + "\n", encoding="utf-8")
     (out_dir / "flashcards.json").write_text(
-        json.dumps([c.model_dump(mode="json") for c in flashcards], ensure_ascii=False, indent=2) + "\n",
+        json.dumps([c.model_dump(mode="json") for c in flashcards], ensure_ascii=False, indent=2)
+        + "\n",
         encoding="utf-8",
     )
-    (out_dir / "build_manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    (out_dir / "REPORT.md").write_text(format_report_markdown(report, graph, manifest), encoding="utf-8")
-    build_portal_site(out_dir / "site", graph=graph, audit=report, flashcards=flashcards, manifest=manifest)
+    (out_dir / "build_manifest.json").write_text(
+        manifest.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    (out_dir / "REPORT.md").write_text(
+        format_report_markdown(report, graph, manifest), encoding="utf-8"
+    )
+    build_portal_site(
+        out_dir / "site", graph=graph, audit=report, flashcards=flashcards, manifest=manifest
+    )
 
     print(
         f"[build] out={out_dir} notes={len(notes)} flashcards={len(flashcards)} "
@@ -182,22 +201,19 @@ def _cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
-def _collect_flashcards(notes: list[object], result: PipelineResult) -> list[Flashcard]:
+def _collect_flashcards(notes: list[NoteDoc], result: PipelineResult) -> list[Flashcard]:
     """Собирает плоский список карточек повторения из обогащений заметок."""
-    from vaultforge.models import NoteDoc
-
     cards: list[Flashcard] = []
-    for item in notes:
-        assert isinstance(item, NoteDoc)
-        enrich = result.enrichments.get(item.slug)
+    for note in notes:
+        enrich = result.enrichments.get(note.slug)
         if enrich is None:
             continue
         for idx, draft in enumerate(enrich.flashcards, start=1):
             cards.append(
                 Flashcard(
-                    id=f"{item.slug}-{idx}",
-                    note_slug=item.slug,
-                    note_title=item.title,
+                    id=f"{note.slug}-{idx}",
+                    note_slug=note.slug,
+                    note_title=note.title,
                     question=draft.question,
                     answer=draft.answer,
                     source=enrich.provider,
