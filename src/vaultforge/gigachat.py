@@ -426,8 +426,10 @@ async def resolve_enrichments(
 
     for note in notes:
         cached = store.notes.get(note.slug)
+        provider_ok = ai_mode != "live" or (cached is not None and cached.provider == "gigachat")
         if (
             cached
+            and provider_ok
             and cached.content_hash == note.content_hash
             and cached.prompt_version == PROMPT_VERSION
         ):
@@ -437,7 +439,14 @@ async def resolve_enrichments(
             misses.append(note)
 
     cached_synthesis = store.synthesis.get(fingerprint)
-    synthesis_miss = cached_synthesis is None or cached_synthesis.prompt_version != PROMPT_VERSION
+    synthesis_provider_ok = ai_mode != "live" or (
+        cached_synthesis is not None and cached_synthesis.provider == "gigachat"
+    )
+    synthesis_miss = (
+        cached_synthesis is None
+        or not synthesis_provider_ok
+        or cached_synthesis.prompt_version != PROMPT_VERSION
+    )
 
     if ai_mode == "cached":
         if strict_cache and (misses or synthesis_miss):
@@ -500,7 +509,11 @@ async def _run_live_pipeline(
             total_tokens += tokens
             live_calls += 1
 
-        if cached_synthesis is not None and cached_synthesis.prompt_version == PROMPT_VERSION:
+        if (
+            cached_synthesis is not None
+            and cached_synthesis.provider == "gigachat"
+            and cached_synthesis.prompt_version == PROMPT_VERSION
+        ):
             return cached_synthesis
 
         synthesis_rec, syn_tokens = await active_client.synthesize_vault(

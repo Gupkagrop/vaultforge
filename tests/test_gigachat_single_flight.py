@@ -377,3 +377,82 @@ async def test_resolve_enrichments_deterministic_cached_and_live_modes(tmp_path:
     assert cached_res.cache_misses == 0
     assert cached_res.live_calls == 0
     assert cached_res.synthesis.synthesis == "Синтез базы знаний от GigaChat-Max."
+
+
+async def test_live_mode_upgrades_deterministic_cache_and_reuses_gigachat(tmp_path: Path) -> None:
+    """В live-режиме deterministic-кэш обновляется на GigaChat и переиспользуется далее."""
+    notes = [
+        _make_note("alpha", "Alpha Queue", "Очередь для однопоточного GigaChat API."),
+    ]
+    report = audit_vault(str(tmp_path), notes)
+    fp = compute_vault_fingerprint(notes)
+    cache_path = tmp_path / "ai_cache.json"
+    save_cache(
+        cache_path,
+        AiCacheStore(
+            notes={"alpha": build_deterministic_enrichment(notes[0])},
+            synthesis={fp: build_deterministic_synthesis(notes, report, fp)},
+        ),
+    )
+
+    calls: list[str] = []
+
+    async def upgrade_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth"):
+            return httpx.Response(
+                200,
+                json={"access_token": "tok-up", "expires_at": int((time.time() + 1800) * 1000)},
+            )
+        body = json.loads(request.content.decode("utf-8"))
+        model = str(body.get("model", ""))
+        calls.append(model)
+        if model == "GigaChat-Pro":
+            payload = json.dumps(
+                {
+                    "summary": "Обновлённое саммари от GigaChat-Pro.",
+                    "suggested_tags": ["gigachat-pro"],
+                    "flashcards": [{"question": "Q?", "answer": "A."}],
+                },
+                ensure_ascii=False,
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": payload}}],
+                    "usage": {"total_tokens": 50},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Синтез от GigaChat-Max."}}],
+                "usage": {"total_tokens": 70},
+            },
+        )
+
+    async with GigaChatClient(
+        _make_config(),
+        transport=httpx.MockTransport(upgrade_handler),
+    ) as client:
+        upgraded = await resolve_enrichments(
+            notes,
+            report,
+            ai_mode="live",
+            cache_path=cache_path,
+            client=client,
+        )
+        assert upgraded.live_calls == 2
+        assert calls == ["GigaChat-Pro", "GigaChat-Max"]
+        assert upgraded.enrichments["alpha"].provider == "gigachat"
+        assert upgraded.synthesis.provider == "gigachat"
+
+        reused = await resolve_enrichments(
+            notes,
+            report,
+            ai_mode="live",
+            cache_path=cache_path,
+            client=client,
+        )
+        assert reused.live_calls == 0
+        assert reused.cache_hits == 1
+        assert calls == ["GigaChat-Pro", "GigaChat-Max"]
