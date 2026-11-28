@@ -456,3 +456,44 @@ async def test_live_mode_upgrades_deterministic_cache_and_reuses_gigachat(tmp_pa
         assert reused.live_calls == 0
         assert reused.cache_hits == 1
         assert calls == ["GigaChat-Pro", "GigaChat-Max"]
+
+
+async def test_enrich_note_recovers_from_malformed_json_via_single_repair() -> None:
+    """Проверяет однократное восстановление невалидного JSON от модели."""
+    note = _make_note("alpha", "Alpha Note", "Текст заметки о кавычках и JSON.")
+    chat_attempt = 0
+
+    async def broken_then_fixed_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal chat_attempt
+        if request.url.path.endswith("/oauth"):
+            return httpx.Response(
+                200,
+                json={"access_token": "tok-rep", "expires_at": int((time.time() + 1800) * 1000)},
+            )
+        chat_attempt += 1
+        if chat_attempt == 1:
+            bad = '{"summary": "Про "кавычки" без экранирования", "suggested_tags": ["json"]}'
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": bad}}], "usage": {"total_tokens": 30}},
+            )
+        fixed = (
+            '{"summary": "Про «кавычки» корректно", '
+            '"suggested_tags": ["json"], '
+            '"flashcards": [{"question": "Q", "answer": "A"}]}'
+        )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": fixed}}], "usage": {"total_tokens": 25}},
+        )
+
+    async with GigaChatClient(
+        _make_config(),
+        transport=httpx.MockTransport(broken_then_fixed_handler),
+    ) as client:
+        enrichment, total_tokens = await client.enrich_note(note)
+
+    assert chat_attempt == 2
+    assert total_tokens == 55
+    assert enrichment.summary == "Про «кавычки» корректно"
+    assert len(enrichment.flashcards) == 1

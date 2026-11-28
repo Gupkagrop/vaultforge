@@ -319,10 +319,11 @@ class GigaChatClient:
     async def enrich_note(self, note: NoteDoc) -> tuple[AiNoteEnrichment, int]:
         """Обогащает одну заметку через тариф GigaChat-Pro за 1 структурированный запрос."""
         system_prompt = (
-            "Ты инженерный ассистент по базам знаний. Верни строго JSON-объект без пояснений: "
-            '{"summary": "...", "suggested_tags": ["tag1", "tag2"], '
+            "Ты инженерный ассистент по базам знаний. Верни строго валидный JSON-объект без "
+            'пояснений: {"summary": "...", "suggested_tags": ["tag1", "tag2"], '
             '"flashcards": [{"question": "...", "answer": "..."}]}. '
-            "Сделай 1-2 предложения summary, до 3 тегов в kebab-case и 2-3 карточки."
+            "Сделай 1-2 предложения summary, до 3 тегов в kebab-case и 2-3 карточки. "
+            "Внутри строковых значений используй «ёлочки» вместо двойных кавычек."
         )
         user_prompt = (
             f"Заголовок: {note.title}\n"
@@ -333,8 +334,23 @@ class GigaChatClient:
             model=self.config.note_model,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            max_tokens=750,
         )
-        parsed = _extract_json_object(raw)
+        try:
+            parsed = _extract_json_object(raw)
+        except GigaChatError:
+            repair_raw, repair_tokens = await self.chat_completion(
+                model=self.config.note_model,
+                system_prompt=(
+                    "Верни только валидный JSON-объект. Убери лишние кавычки внутри строк "
+                    "(замени их на «ёлочки») и не добавляй пояснений."
+                ),
+                user_prompt=raw,
+                temperature=0.0,
+                max_tokens=750,
+            )
+            tokens += repair_tokens
+            parsed = _extract_json_object(repair_raw)
         raw_cards = parsed.get("flashcards")
         cards = [
             FlashcardDraft(question=str(c["question"]).strip(), answer=str(c["answer"]).strip())
@@ -391,11 +407,15 @@ class GigaChatClient:
 
 
 def _extract_json_object(raw: str) -> dict[str, object]:
-    """Извлекает JSON-словарь из ответа модели, удаляя возможные code fences."""
+    """Извлекает JSON-словарь из ответа модели, удаляя code fences и лишние запятые."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
     match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     candidate = match.group(0) if match else cleaned
-    loaded = json.loads(candidate)
+    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+    try:
+        loaded = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        raise GigaChatError(f"Модель вернула невалидный JSON: {exc}") from exc
     if not isinstance(loaded, dict):
         raise GigaChatError("Модель вернула JSON, но не объект")
     return {str(k): v for k, v in loaded.items()}
@@ -506,6 +526,7 @@ async def _run_live_pipeline(
             record, tokens = await active_client.enrich_note(note)
             enrichments[note.slug] = record
             store.notes[note.slug] = record
+            save_cache(cache_path, store)
             total_tokens += tokens
             live_calls += 1
 
